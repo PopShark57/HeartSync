@@ -467,10 +467,10 @@ private struct RetentionConfirmationView: View {
             .navigationTitle("Confirm retention")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button("Cancel", systemImage: "xmark") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Apply", role: .destructive) { apply() }
+                    Button("Apply", systemImage: "checkmark", role: .destructive) { apply() }
                         .accessibilityIdentifier("retention.apply")
                 }
             }
@@ -669,10 +669,10 @@ private struct BPCalibrationView: View {
             }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button("Cancel", systemImage: "xmark") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { save() }
+                    Button("Save", systemImage: "checkmark") { save() }
                         .disabled(currentHR == nil || systolic <= diastolic)
                 }
             }

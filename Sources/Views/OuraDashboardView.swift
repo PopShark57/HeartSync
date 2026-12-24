@@ -14,6 +14,11 @@ import SwiftUI
 struct OuraDashboardView: View {
     @Environment(AppModel.self) private var model
     @State private var showingSetup = false
+    @State private var visibleSection: SectionID?
+
+    private enum SectionID: Hashable {
+        case connection, scores, biomarkers, heartRate, sleep, movement, timeline, ring, issues, incomplete, permissions
+    }
 
     var body: some View {
         NavigationStack {
@@ -37,9 +42,8 @@ struct OuraDashboardView: View {
                         Button {
                             Task { await model.oura.sync() }
                         } label: {
-                            Image(systemName: "arrow.clockwise")
+                            Label("Sync Oura now", systemImage: "arrow.clockwise")
                         }
-                        .accessibilityLabel("Sync Oura now")
                     }
                 }
             }
@@ -53,7 +57,7 @@ struct OuraDashboardView: View {
 
     private var disconnectedView: some View {
         ScrollView {
-            VStack(spacing: 20) {
+            DashboardGrid(maximumColumns: 2) {
                 VStack(spacing: 14) {
                     ZStack {
                         Circle()
@@ -72,6 +76,7 @@ struct OuraDashboardView: View {
 
                     Text("Oura is an optional advanced integration")
                         .font(.title2.bold())
+                        .multilineTextAlignment(.center)
                     Text("Bluetooth sensors and Apple Health work without Oura. This developer build can also read Oura Cloud data after you create your own Oura OAuth application and paste its public Client ID.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
@@ -82,12 +87,12 @@ struct OuraDashboardView: View {
                         showingSetup = true
                     } label: {
                         Label("Set up Oura (advanced)", systemImage: "link")
-                            .frame(maxWidth: 260)
                     }
                     .heartSyncButtonStyle(prominent: true)
                     .controlSize(.large)
                 }
-                .padding(.vertical, 26)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 20)
 
                 VStack(alignment: .leading, spacing: 12) {
                     OuraHonestInfoRow(
@@ -117,6 +122,7 @@ struct OuraDashboardView: View {
                 }
                 .ouraCard()
             }
+            .frame(maxWidth: 1100)
             .padding()
             .padding(.bottom, 24)
         }
@@ -124,56 +130,62 @@ struct OuraDashboardView: View {
 
     private var dashboard: some View {
         ScrollView {
-            // Eager stack on purpose: this page is a fixed handful of section cards, so
-            // lazy loading buys nothing and only delays the same work until mid-scroll.
-            //
-            // The hang this replaced was never the stack. `OuraHeartRateSection` derived
-            // its chart points in computed properties and read one of them from inside the
-            // `Chart` content closure, which Swift Charts runs once per plotted sample, so
-            // every sample re-parsed the whole cached heart-rate collection. Making the
-            // stack eager only moved the freeze from mid-scroll to tab entry; the fix is in
-            // `OuraHeartRateSeries`, which resolves that set exactly once.
             VStack(alignment: .leading, spacing: 24) {
-                connectionHeader
-
-                if model.oura.snapshot.hasData {
-                    sections
-                } else {
-                    waitingForDataCard
+                let snapshot = model.oura.snapshot
+                // Each latest accessor scans a collection. Share the results across grids.
+                let activity = snapshot.latestActivity
+                let sleep = snapshot.latestSleep
+                VStack(alignment: .leading, spacing: 24) {
+                    connectionHeader.id(SectionID.connection)
+                    if snapshot.hasData {
+                        summarySections(snapshot, activity: activity, sleep: sleep)
+                    }
                 }
+                .scrollTargetLayout()
 
-                if !model.oura.endpointIssues.isEmpty {
-                    endpointIssuesSection
+                DashboardGrid(maximumColumns: 2) {
+                    if snapshot.hasData {
+                        detailSections(snapshot, activity: activity, sleep: sleep)
+                    } else {
+                        waitingForDataCard
+                    }
+
+                    if !model.oura.endpointIssues.isEmpty {
+                        endpointIssuesSection.id(SectionID.issues)
+                    }
+
+                    incompleteCollectionsSection.id(SectionID.incomplete)
+
+                    OuraOAuthSection(
+                        hasAuthorization: model.oura.hasAuthorization,
+                        expiresAt: model.oura.authorizationExpiresAt,
+                        grantedScopes: model.oura.reportedGrantedScopes,
+                        onManagePermissions: { showingSetup = true }
+                    )
+                    .id(SectionID.permissions)
                 }
-
-                incompleteCollectionsSection
-
-                OuraOAuthSection(
-                    hasAuthorization: model.oura.hasAuthorization,
-                    expiresAt: model.oura.authorizationExpiresAt,
-                    grantedScopes: model.oura.reportedGrantedScopes,
-                    onManagePermissions: { showingSetup = true }
-                )
+                .scrollTargetLayout()
             }
+            .frame(maxWidth: 1100)
             .padding(.horizontal)
             .padding(.bottom, 30)
         }
+        .scrollPosition(id: $visibleSection)
         .refreshable {
             guard model.oura.hasAuthorization else { return }
             await model.oura.sync()
         }
     }
 
-    /// Every card section, built from a single read of the cached snapshot so the whole page
-    /// describes one cloud sync rather than each section resolving its own.
+    /// Keep the five scores and ten biomarkers in aligned, full-width grids.
+    /// Pairing these sections side by side would leave half a column empty.
     @ViewBuilder
-    private var sections: some View {
-        let snapshot = model.oura.snapshot
-        // Resolved once and shared: each `latest…` accessor is a linear scan of its
-        // collection, and two sections read each of these.
-        let activity = snapshot.latestActivity
+    private func summarySections(
+        _ snapshot: OuraSnapshot,
+        activity: OuraClient.DailyActivity?,
+        sleep: OuraClient.SleepDocument?
+    ) -> some View {
         let readiness = snapshot.latestReadiness
-        let sleep = snapshot.latestSleep
 
         // Trends come from the documents already cached for the values above: no new
         // request, no new scope, and a missing day stays a gap.
@@ -187,6 +199,7 @@ struct OuraDashboardView: View {
             readinessTrend: .readinessScore(snapshot.readiness),
             sleepTrend: .sleepScore(snapshot.sleepScores)
         )
+        .id(SectionID.scores)
         OuraBiomarkersSection(
             heartRate: snapshot.latestHeartRate,
             sleep: sleep,
@@ -198,9 +211,21 @@ struct OuraDashboardView: View {
             rmssdTrend: .rmssd(snapshot.sleeps),
             temperatureDeviationTrend: .temperatureDeviation(snapshot.readiness)
         )
+        .id(SectionID.biomarkers)
+    }
+
+    @ViewBuilder
+    private func detailSections(
+        _ snapshot: OuraSnapshot,
+        activity: OuraClient.DailyActivity?,
+        sleep: OuraClient.SleepDocument?
+    ) -> some View {
         OuraHeartRateSection(heartRates: snapshot.heartRates)
+            .id(SectionID.heartRate)
         OuraSleepSection(sleep: sleep)
+            .id(SectionID.sleep)
         OuraMovementSection(activity: activity)
+            .id(SectionID.movement)
         OuraTimelineSection(
             workouts: snapshot.workouts,
             sessions: snapshot.sessions,
@@ -208,10 +233,12 @@ struct OuraDashboardView: View {
             tags: snapshot.tags,
             restModePeriods: snapshot.restModePeriods
         )
+        .id(SectionID.timeline)
         OuraRingSection(
             battery: snapshot.latestBatteryLevel,
             ring: snapshot.currentRing
         )
+        .id(SectionID.ring)
     }
 
     private var waitingForDataCard: some View {
@@ -268,7 +295,7 @@ struct OuraDashboardView: View {
                     Text(connectionSubtitle)
                         .font(.caption)
                         .foregroundStyle(.white.opacity(0.82))
-                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
 
                 Spacer(minLength: 8)
@@ -293,7 +320,7 @@ struct OuraDashboardView: View {
                 .accessibilityLabel(model.oura.hasAuthorization ? "Sync Oura now" : "Reconnect Oura")
             }
 
-            HStack(spacing: 10) {
+            FlowLayout(spacing: 10) {
                 if let battery = model.oura.snapshot.latestBatteryLevel {
                     OuraHeaderPill(
                         icon: OuraFormat.batteryIcon(for: battery.level),

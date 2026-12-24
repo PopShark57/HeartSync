@@ -297,6 +297,109 @@ final class HeartSyncCheckerUITests: XCTestCase {
         heartRate.tap()
     }
 
+    #if targetEnvironment(simulator) && compiler(>=6.4.1)
+    /// The angle changes before the scene finishes transferring to the other display.
+    /// Wait for the new geometry before checking state on the incoming display.
+    private func changeDisplay(_ hinge: XCUIHinge, open: Bool, app: XCUIApplication, outerWidth: CGFloat) async throws {
+        hinge.angle = open ? .pi : 0
+        for _ in 0..<50 {
+            let width = app.frame.width
+            if width > 0 && (open ? width > outerWidth : width == outerWidth) { return }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        XCTFail("The app did not transfer to the requested display")
+    }
+
+    func testFoldingKeepsComparisonDetail() async throws {
+        let device = XCUIDevice.shared
+        guard let hinge = device.hinge else { throw XCTSkip("Requires a hinged simulator") }
+        let originalAngle = hinge.angle
+        defer { hinge.angle = originalAngle }
+        device.orientation = .portrait
+        hinge.angle = 0
+        let app = launchPairwiseDemo()
+        XCTAssertTrue(app.buttons["Compare"].waitForExistence(timeout: 15))
+        let outerWidth = app.frame.width
+        app.buttons["Compare"].tap()
+        openHeartRate(in: app, timeout: 15)
+        let range = element("metric.range", in: app)
+        XCTAssertTrue(range.waitForExistence(timeout: 30))
+        range.buttons["7D"].tap()
+        try await changeDisplay(hinge, open: true, app: app, outerWidth: outerWidth)
+        XCTAssertTrue(range.buttons["7D"].isSelected)
+        attachScreenshot("Expanded comparison", of: app)
+        hinge.angle = .pi / 2
+        XCTAssertTrue(range.buttons["7D"].isSelected)
+        attachScreenshot("Partial comparison", of: app)
+        try await changeDisplay(hinge, open: false, app: app, outerWidth: outerWidth)
+        XCTAssertTrue(range.buttons["7D"].isSelected)
+        attachScreenshot("Collapsed comparison", of: app)
+    }
+
+    func testFoldingKeepsSessionDraft() async throws {
+        guard let hinge = XCUIDevice.shared.hinge else { throw XCTSkip("Requires a hinged simulator") }
+        let originalAngle = hinge.angle
+        defer { hinge.angle = originalAngle }
+        hinge.angle = 0
+        let app = launchPairwiseDemo()
+        app.buttons["Compare"].tap()
+        let outerWidth = app.frame.width
+        element("compare.sessions", in: app).tap()
+        app.buttons["Save this period\u{2026}"].tap()
+        let title = app.textFields["Title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 10))
+        title.tap()
+        title.typeText("Evening walk")
+        for open in [true, false] {
+            try await changeDisplay(hinge, open: open, app: app, outerWidth: outerWidth)
+            XCTAssertEqual(title.value as? String, "Evening walk")
+        }
+        app.buttons["Cancel"].tap()
+    }
+
+    func testDuoGallery() async throws {
+        let device = XCUIDevice.shared
+        guard let hinge = device.hinge else { throw XCTSkip("Requires a hinged simulator") }
+        let originalAngle = hinge.angle
+        defer { hinge.angle = originalAngle }
+        device.orientation = .portrait
+        hinge.angle = 0
+        let app = XCUIApplication()
+        app.launchArguments = ["--chart-gallery"]
+        app.launch()
+        let heart = element("now.sparkline.heartRate", in: app)
+        let hrv = element("now.sparkline.hrvRMSSD", in: app)
+        XCTAssertTrue(heart.waitForExistence(timeout: 30))
+        let outerWidth = app.frame.width
+        attachScreenshot("Now closed", of: app)
+        try await changeDisplay(hinge, open: true, app: app, outerWidth: outerWidth)
+        XCTAssertTrue(hrv.waitForExistence(timeout: 10))
+        XCTAssertLessThan(heart.frame.maxX, hrv.frame.minX)
+        attachScreenshot("Now open", of: app)
+        hinge.angle = .pi / 2
+        // A partial fold changes the reserved region without changing the window size.
+        try await Task.sleep(for: .seconds(1))
+        attachScreenshot("Now partial", of: app)
+        hinge.angle = .pi
+        device.orientation = .landscapeLeft
+        try await Task.sleep(for: .seconds(1))
+        attachScreenshot("Now tall", of: app)
+        device.orientation = .portrait
+        app.swipeUp()
+        XCTAssertFalse(heart.isHittable)
+        try await changeDisplay(hinge, open: false, app: app, outerWidth: outerWidth)
+        XCTAssertFalse(heart.isHittable, "Folding should not reset Now to the first metric")
+        attachScreenshot("Now after scrolling and folding", of: app)
+        app.terminate()
+        let oura = launch("ouraCharts")
+        oura.buttons["Oura"].tap()
+        attachScreenshot("Oura closed", of: oura)
+        try await changeDisplay(hinge, open: true, app: oura, outerWidth: outerWidth)
+        try await Task.sleep(for: .seconds(1))
+        attachScreenshot("Oura open", of: oura)
+    }
+    #endif
+
     func testMetricDetailKeepsTheChosenRangeAfterBack() {
         let application = launchPairwiseDemo()
         application.buttons["Compare"].tap()

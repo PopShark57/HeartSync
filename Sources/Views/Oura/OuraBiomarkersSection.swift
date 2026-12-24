@@ -26,7 +26,7 @@ struct OuraBiomarkersSection: View {
                 systemImage: "waveform.path.ecg"
             )
 
-            LazyVGrid(columns: OuraCardLayout.metricColumns, spacing: 12) {
+            DashboardGrid(maximumColumns: 5, compactTiles: true) {
                 ForEach(biomarkers) { item in
                     OuraBiomarkerCard(item: item)
                 }

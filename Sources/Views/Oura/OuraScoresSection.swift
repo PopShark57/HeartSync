@@ -26,7 +26,7 @@ struct OuraScoresSection: View {
                 systemImage: "sparkles"
             )
 
-            LazyVGrid(columns: OuraCardLayout.cardColumns, spacing: 12) {
+            DashboardGrid(maximumColumns: 5, compactTiles: true) {
                 OuraScoreCard(
                     title: "Activity",
                     value: activity?.score.map(String.init) ?? "—",

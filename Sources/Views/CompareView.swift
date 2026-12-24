@@ -16,15 +16,8 @@ struct CompareView: View {
     @State private var savingSession = false
     @State private var revisitNotice: String?
     @State private var visitWriteFailed = false
-    /// The metric shown in the detail column of the regular-width split view.
-    @State private var selectedMetric: MetricKind?
     #if os(iOS)
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    /// Metrics beside the selected metric's detail in a regular width.
-    private var usesSplitLayout: Bool { horizontalSizeClass == .regular }
-    #else
-    /// The Mac window's sidebar is already the outer split; Compare pushes inside it.
-    private let usesSplitLayout = false
+    @State private var selectedMetric: MetricKind?
     #endif
 
     /// The span actually analysed. A saved session pins it; otherwise it rolls.
@@ -78,32 +71,33 @@ struct CompareView: View {
     }
 
     var body: some View {
-        // A regular width (iPad, or a large iPhone in landscape) shows metrics beside the
-        // selected metric's detail. A compact width pushes, as before.
-        if usesSplitLayout {
-            NavigationSplitView {
-                compareList(selection: $selectedMetric)
-            } detail: {
-                NavigationStack {
-                    if let selectedMetric {
-                        MetricDetailView(kind: selectedMetric, initialRange: range, session: activeSession)
-                            // A different metric, range, or session is a new detail screen,
-                            // not an update of the old one's interaction state.
-                            .id(DetailIdentity(kind: selectedMetric, range: range, sessionID: activeSession?.id))
-                    } else {
-                        ContentUnavailableView(
-                            "Choose a metric",
-                            systemImage: "chart.xyaxis.line",
-                            description: Text("Its history, device agreement, and pairs appear here.")
-                        )
-                    }
+        #if os(iOS)
+        // Let the same split view collapse and expand. Replacing it with a stack
+        // on resize discards the detail's range, chart selection and pushed pair.
+        NavigationSplitView {
+            compareList(selection: $selectedMetric)
+        } detail: {
+            NavigationStack {
+                if let selectedMetric {
+                    MetricDetailView(kind: selectedMetric, initialRange: range, session: activeSession)
+                        // A different metric, range, or session is a new detail screen,
+                        // not an update of the old one's interaction state.
+                        .id(DetailIdentity(kind: selectedMetric, range: range, sessionID: activeSession?.id))
+                } else {
+                    ContentUnavailableView(
+                        "Choose a metric",
+                        systemImage: "chart.xyaxis.line",
+                        description: Text("Its history, device agreement, and pairs appear here.")
+                    )
                 }
             }
-        } else {
-            NavigationStack {
-                compareList(selection: nil)
-            }
         }
+        #else
+        // The Mac window already supplies the outer sidebar.
+        NavigationStack {
+            compareList(selection: nil)
+        }
+        #endif
     }
 
     private struct DetailIdentity: Hashable {
@@ -256,20 +250,19 @@ struct CompareView: View {
                                 analyses: snapshot.analyses(for: kind),
                                 sourceIDs: snapshot.sourceIDs(for: kind)
                             )
-                            if usesSplitLayout {
-                                // Selects into the split view's detail column.
-                                NavigationLink(value: kind) { row }
-                                    .accessibilityIdentifier("compare.metric.\(kind.rawValue)")
-                            } else {
-                                NavigationLink {
-                                    // The session, not only the picker value: with a session
-                                    // open, detail must analyse the session's exact seconds.
-                                    MetricDetailView(kind: kind, initialRange: range, session: activeSession)
-                                } label: {
-                                    row
-                                }
+                            #if os(iOS)
+                            NavigationLink(value: kind) { row }
                                 .accessibilityIdentifier("compare.metric.\(kind.rawValue)")
+                            #else
+                            NavigationLink {
+                                // The session, not only the picker value: with a session
+                                // open, detail must analyse the session's exact seconds.
+                                MetricDetailView(kind: kind, initialRange: range, session: activeSession)
+                            } label: {
+                                row
                             }
+                            .accessibilityIdentifier("compare.metric.\(kind.rawValue)")
+                            #endif
                         }
                     }
 
