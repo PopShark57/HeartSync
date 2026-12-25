@@ -44,7 +44,13 @@ struct SourceValueRow: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(sourceName)
                     .font(.subheadline.weight(.medium))
+                    #if os(iOS)
+                    // The suffix distinguishes sensors that share a display name.
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                    #else
                     .lineLimit(1)
+                    #endif
                 HStack(spacing: 4) {
                     if provenance != .measured {
                         Image(systemName: provenance.systemImage)
@@ -65,6 +71,7 @@ struct SourceValueRow: View {
             VStack(alignment: .trailing, spacing: 1) {
                 Text(kind.format(value))
                     .font(.title3.weight(.semibold).monospacedDigit())
+                    .fixedSize(horizontal: true, vertical: false)
                 if let delta = deltaFromWindowConsensus, abs(delta) >= 0.05 {
                     Text(delta > 0 ? "+\(kind.format(delta))" : kind.format(delta))
                         .font(.caption2.monospacedDigit())

@@ -186,10 +186,20 @@ struct MetricCard: View {
     /// Keeps the larger Now numerals while still tracking Dynamic Type (fixed 34pt does not).
     @ScaledMetric(relativeTo: .largeTitle) private var headlineSize: CGFloat = 34
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var headingLayout: AnyLayout {
+        #if os(iOS)
+        if dynamicTypeSize.isAccessibilitySize {
+            return AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+        }
+        #endif
+        return AnyLayout(HStackLayout(alignment: .firstTextBaseline))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .firstTextBaseline) {
+            headingLayout {
                 Label {
                     Text(summary.kind.title)
                 } icon: {
@@ -204,7 +214,7 @@ struct MetricCard: View {
                 }
                 .font(.headline)
                 .foregroundStyle(summary.kind.tint)
-                Spacer()
+                .frame(maxWidth: .infinity, alignment: .leading)
                 if let headline = summary.headline {
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
                         Text(summary.kind.format(headline))
@@ -216,6 +226,7 @@ struct MetricCard: View {
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.secondary)
                     }
+                    .layoutPriority(1)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(headlineAccessibilityLabel(headline))
                 }

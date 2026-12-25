@@ -2,7 +2,7 @@ import Charts
 import Combine
 import SwiftUI
 
-/// The live side-by-side view: every metric, every device that reports it, in one column.
+/// The live side-by-side view: every metric, every device that reports it, grouped by metric.
 ///
 /// This is the app's primary screen. The agreement badge on each card is the secondary
 /// read \u{2014} it annotates the same numbers rather than living on a separate screen \u{2014} and it
@@ -13,6 +13,7 @@ struct DashboardView: View {
     var openSetup: () -> Void = {}
     var openHistory: () -> Void = {}
     @State private var now = Date.now
+    @State private var visibleMetric: MetricKind?
     /// Resolved off the render path. It used to be rebuilt inside `body`, and `body` re-ran
     /// on every Bluetooth reading, so one 1 Hz strap re-read the store once a second on the
     /// main actor from inside a view update.
@@ -91,12 +92,7 @@ struct DashboardView: View {
                                     Button("Retry estimates") { Task { await model.recomputeDerivedMetrics() } }
                                 }
                                 sourcesHeader
-                                // One column on iPhone; as many 320-point columns as fit on
-                                // iPad or in landscape.
-                                LazyVGrid(
-                                    columns: [GridItem(.adaptive(minimum: 320), spacing: 16, alignment: .top)],
-                                    spacing: 16
-                                ) {
+                                DashboardGrid {
                                     ForEach(snapshot.metrics) { summary in
                                         MetricCard(
                                             summary: summary,
@@ -107,10 +103,12 @@ struct DashboardView: View {
                                         )
                                     }
                                 }
+                                .scrollTargetLayout()
                             }
                             .padding(.horizontal)
                             .padding(.bottom, 24)
                         }
+                        .scrollPosition(id: $visibleMetric)
                         // Keyed by what the brief would say, not by every reading.
                         .task(id: brief.request(facts: facts, unavailability: unavailability, now: now)) {
                             await brief.refresh(facts, unavailability: unavailability)
@@ -159,9 +157,8 @@ struct DashboardView: View {
                                 brief.requestRefresh()
                             }
                         } label: {
-                            Image(systemName: "arrow.clockwise")
+                            Label("Refresh", systemImage: "arrow.clockwise")
                         }
-                        .accessibilityLabel("Refresh")
                     }
                 }
             }
@@ -261,5 +258,111 @@ struct DashboardView: View {
             .accessibilityLabel("Sources")
             .accessibilityIdentifier("now.sources")
         }
+    }
+}
+
+/// Keep the same children and scroll targets as the available width changes.
+/// Only the location of a vertical fold needs observing. The layout gets its
+/// width directly from the content proposal, after bar and safe-area insets.
+struct DashboardGrid<Content: View>: View {
+    var maximumColumns = 4
+    var compactTiles = false
+    @ViewBuilder var content: () -> Content
+
+    @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
+    @State private var division: ClosedRange<CGFloat>?
+
+    var body: some View {
+        DashboardLayout(
+            minimumWidth: (compactTiles ? 150 : 296) * scale,
+            maximumColumns: maximumColumns,
+            spacing: compactTiles ? 12 : 16,
+            alignRows: compactTiles,
+            division: division
+        ) {
+            content()
+        }
+        .onGeometryChange(for: ClosedRange<CGFloat>?.self) { $0.verticalDivision } action: {
+            division = $0
+        }
+    }
+}
+
+private extension GeometryProxy {
+    var verticalDivision: ClosedRange<CGFloat>? {
+        #if compiler(>=6.4.1)
+        if #available(iOS 27.1, *) {
+            // Region frames already include the system margins. Horizontal folds
+            // move through the cards as the user scrolls vertically.
+            for region in reservedRegions(kind: .division) {
+                let frame = region.frame
+                if frame.height > frame.width, frame.minX > 0, frame.maxX < size.width {
+                    return frame.minX...frame.maxX
+                }
+            }
+        }
+        #endif
+        return nil
+    }
+}
+
+/// Variable-height cards fill the shortest column first. Small, comparable
+/// values (scores and biomarkers) instead line up across each row.
+private struct DashboardLayout: Layout {
+    let minimumWidth: CGFloat
+    let maximumColumns: Int
+    let spacing: CGFloat
+    let alignRows: Bool
+    let division: ClosedRange<CGFloat>?
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? minimumWidth
+        return CGSize(width: width, height: arrange(width: width, subviews: subviews).map(\.maxY).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let frames = arrange(width: bounds.width, subviews: subviews)
+        for (view, frame) in zip(subviews, frames) {
+            view.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                       proposal: ProposedViewSize(frame.size))
+        }
+    }
+
+    private func arrange(width: CGFloat, subviews: Subviews) -> [CGRect] {
+        let columns = columns(in: width)
+        var bottoms = Array(repeating: CGFloat.zero, count: columns.count)
+        return subviews.enumerated().map { index, view in
+            let column = alignRows
+                ? index % columns.count
+                : bottoms.indices.min { bottoms[$0] < bottoms[$1] } ?? 0
+            if alignRows && column == 0 {
+                bottoms = Array(repeating: bottoms.max() ?? 0, count: columns.count)
+            }
+            let span = columns[column]
+            let height = view.sizeThatFits(ProposedViewSize(width: span.width, height: nil)).height
+            let frame = CGRect(x: span.minX, y: bottoms[column], width: span.width, height: height)
+            bottoms[column] = frame.maxY + spacing
+            return frame
+        }
+    }
+
+    private func columns(in width: CGFloat) -> [CGRect] {
+        func count(in available: CGFloat, limit: Int) -> Int {
+            max(1, min(limit, Int((available + spacing) / (minimumWidth + spacing))))
+        }
+        func spans(start: CGFloat, available: CGFloat, count: Int) -> [CGRect] {
+            let step = (available + spacing) / CGFloat(count)
+            return (0..<count).map { index in
+                CGRect(x: start + CGFloat(index) * step, y: 0, width: step - spacing, height: 0)
+            }
+        }
+        if let gap = division, gap.upperBound < width {
+            // A vertical toolbar can leave different amounts of room on each side.
+            let trailing = width - gap.upperBound
+            let perSide = count(in: min(gap.lowerBound, trailing), limit: maximumColumns / 2)
+            return spans(start: 0, available: gap.lowerBound, count: perSide)
+                + spans(start: gap.upperBound, available: trailing, count: perSide)
+        }
+        return spans(start: 0, available: width, count: count(in: width, limit: maximumColumns))
     }
 }

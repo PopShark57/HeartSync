@@ -29,16 +29,9 @@ extension View {
     }
 }
 
-/// Grid geometry shared by the Oura sections, so score and metric grids stay aligned across
-/// files.
-///
-/// Main-actor isolated because `GridItem` values are created lazily on first use, and the
-/// only callers are SwiftUI view bodies, which are already on the main actor.
+/// Grid geometry for mini-stats inside Oura section cards.
 @MainActor
 enum OuraCardLayout {
-    /// Score cards: wide enough for the value plus its progress ring.
-    static let cardColumns = [GridItem(.adaptive(minimum: 150), spacing: 12)]
-    /// Biomarker cards and mini-stat grids.
     static let metricColumns = [GridItem(.adaptive(minimum: 142), spacing: 12)]
 }
 
@@ -98,10 +91,14 @@ struct OuraScoreCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            Label(title, systemImage: icon)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(tint)
             HStack {
-                Label(title, systemImage: icon)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(tint)
+                Text(value)
+                    .font(.system(.title2, design: .rounded, weight: .bold))
+                    .minimumScaleFactor(0.65)
+                    .lineLimit(1)
                 Spacer(minLength: 4)
                 if let progress {
                     ZStack {
@@ -116,10 +113,6 @@ struct OuraScoreCard: View {
                     .accessibilityHidden(true)
                 }
             }
-            Text(value)
-                .font(.system(.title2, design: .rounded, weight: .bold))
-                .minimumScaleFactor(0.65)
-                .lineLimit(1)
             if let trend, trend.isDrawable {
                 OuraTrendChart(trend: trend, style: .bars, tint: tint, selectedKey: $selectedDayKey)
                     .frame(height: 30)

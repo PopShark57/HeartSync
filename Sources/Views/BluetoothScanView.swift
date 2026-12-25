@@ -68,10 +68,13 @@ struct BluetoothScanView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { dismiss() }
+                    Button("Done", systemImage: "checkmark") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(model.bluetooth.isScanning ? "Stop" : "Scan") {
+                    Button(
+                        model.bluetooth.isScanning ? "Stop" : "Scan",
+                        systemImage: model.bluetooth.isScanning ? "stop.fill" : "antenna.radiowaves.left.and.right"
+                    ) {
                         if model.bluetooth.isScanning {
                             model.bluetooth.stopScan()
                         } else {
